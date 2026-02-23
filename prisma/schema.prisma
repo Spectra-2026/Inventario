@@ -1,0 +1,359 @@
+// schema.prisma
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "windows"]
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = "file:./dev.db"
+  
+  // Para PostgreSQL (producción):
+  // provider = "postgresql"
+  // url      = env("DATABASE_URL")
+}
+
+// ============================================
+// MODELOS DE USUARIOS Y AUTENTICACIÓN
+// ============================================
+
+model Usuario {
+  id              Int       @id @default(autoincrement())
+  username        String    @unique
+  password_hash   String
+  email           String?   @unique
+  nombre_completo String
+  rol             String    // master | administrador | asesor
+  estado          Boolean   @default(true)
+  reset_password  Boolean   @default(true)
+  ultimo_login    DateTime?
+  creado_por      Int?
+  creado_en       DateTime  @default(now())
+  actualizado_en  DateTime  @updatedAt
+  
+  // Relaciones
+  creadoPor                Usuario?               @relation("UsuarioCreador", fields: [creado_por], references: [id])
+  usuariosCreados          Usuario[]              @relation("UsuarioCreador")
+  logsAcceso               LogAcceso[]
+  articulosCreados         Articulo[]             @relation("ArticuloCreador")
+  ventas                   Venta[]
+  ordenesCompraCreadas     OrdenCompra[]          @relation("OrdenCompraCreador")
+  ordenesCompraRecibidas   OrdenCompra[]          @relation("OrdenCompraRecibidor")
+  transferenciasEnviadas   Transferencia[]        @relation("TransferenciasEnviadas")
+  transferenciasRecibidas  Transferencia[]        @relation("TransferenciasRecibidas")
+  movimientosInventario    MovimientoInventario[]
+  ajustesInventario        AjusteInventario[]
+  reportesGenerados        Reporte[]              @relation("ReporteGenerador")
+  
+  @@index([username])
+  @@index([rol])
+  @@index([estado])
+}
+
+model LogAcceso {
+  id            Int       @id @default(autoincrement())
+  usuario_id    Int
+  ip_address    String
+  user_agent    String?
+  fecha_entrada DateTime  @default(now())
+  fecha_salida  DateTime?
+  exitoso       Boolean
+  
+  usuario Usuario @relation(fields: [usuario_id], references: [id], onDelete: Cascade)
+  
+  @@index([usuario_id])
+  @@index([fecha_entrada])
+}
+
+// ============================================
+// MODELOS DE INVENTARIO Y ARTÍCULOS
+// ============================================
+
+model Categoria {
+  id             Int      @id @default(autoincrement())
+  nombre         String   @unique
+  descripcion    String?
+  creado_en      DateTime @default(now())
+  actualizado_en DateTime @updatedAt
+  
+  articulos Articulo[]
+  
+  @@index([nombre])
+}
+
+model Proveedor {
+  id             Int      @id @default(autoincrement())
+  nombre         String
+  contacto       String?
+  telefono       String?
+  email          String?
+  direccion      String?
+  ciudad         String?
+  pais           String?
+  activo         Boolean  @default(true)
+  creado_en      DateTime @default(now())
+  actualizado_en DateTime @updatedAt
+  
+  articulos     Articulo[]
+  ordenesCompra OrdenCompra[]
+  
+  @@index([nombre])
+  @@index([activo])
+}
+
+model Articulo {
+  id             Int      @id @default(autoincrement())
+  sku            String   @unique
+  nombre         String
+  descripcion    String?
+  categoria_id   Int
+  proveedor_id   Int?
+  precio_compra  Decimal  @default(0)
+  precio_venta   Decimal
+  stock          Int      @default(0)
+  nivel_minimo   Int      @default(10)
+  imagen_url     String?
+  ubicacion      String?
+  estado         String   @default("activo")  // activo | inactivo | suspendido
+  creado_por     Int
+  creado_en      DateTime @default(now())
+  actualizado_en DateTime @updatedAt
+  
+  categoria             Categoria              @relation(fields: [categoria_id], references: [id], onDelete: Restrict)
+  proveedor             Proveedor?             @relation(fields: [proveedor_id], references: [id], onDelete: SetNull)
+  creador               Usuario                @relation("ArticuloCreador", fields: [creado_por], references: [id], onDelete: Restrict)
+  detallesVenta         DetalleVenta[]
+  detallesOrdenCompra   DetalleOrdenCompra[]
+  movimientosInventario MovimientoInventario[]
+  transferencias        Transferencia[]
+  ajustes               AjusteInventario[]
+  
+  @@index([sku])
+  @@index([nombre])
+  @@index([categoria_id])
+  @@index([proveedor_id])
+  @@index([stock])
+  @@index([estado])
+}
+
+model MovimientoInventario {
+  id                Int      @id @default(autoincrement())
+  articulo_id       Int
+  cantidad          Int
+  tipo_movimiento   String   // entrada | salida | ajuste | transferencia | merma | sobrante
+  motivo            String?
+  referencia        String?
+  usuario_id        Int
+  ubicacion_origen  String?
+  ubicacion_destino String?
+  fecha             DateTime @default(now())
+  
+  articulo Articulo @relation(fields: [articulo_id], references: [id], onDelete: Cascade)
+  usuario  Usuario  @relation(fields: [usuario_id], references: [id], onDelete: Restrict)
+  
+  @@index([articulo_id])
+  @@index([tipo_movimiento])
+  @@index([fecha])
+}
+
+// ============================================
+// MODELOS DE COMPRAS
+// ============================================
+
+model OrdenCompra {
+  id              Int       @id @default(autoincrement())
+  nro_orden       String    @unique
+  proveedor_id    Int
+  estado          String    @default("solicitada")  // solicitada | aprobada | en_transito | parcial | recibida | cancelada
+  subtotal        Decimal   @default(0)
+  iva             Decimal   @default(0)
+  total           Decimal   @default(0)
+  fecha_solicitud DateTime  @default(now())
+  fecha_recepcion DateTime?
+  recibido_por    Int?
+  notas           String?
+  creado_por      Int
+  creado_en       DateTime  @default(now())
+  actualizado_en  DateTime  @updatedAt
+  
+  proveedor   Proveedor          @relation(fields: [proveedor_id], references: [id], onDelete: Restrict)
+  creador     Usuario            @relation("OrdenCompraCreador", fields: [creado_por], references: [id], onDelete: Restrict)
+  recibidoPor Usuario?           @relation("OrdenCompraRecibidor", fields: [recibido_por], references: [id], onDelete: SetNull)
+  detalles    DetalleOrdenCompra[]
+  
+  @@index([nro_orden])
+  @@index([proveedor_id])
+  @@index([estado])
+  @@index([fecha_solicitud])
+}
+
+model DetalleOrdenCompra {
+  id              Int     @id @default(autoincrement())
+  orden_id        Int
+  articulo_id     Int
+  cantidad        Int
+  precio_unitario Decimal
+  descuento       Decimal @default(0)
+  subtotal        Decimal
+  
+  orden    OrdenCompra @relation(fields: [orden_id], references: [id], onDelete: Cascade)
+  articulo Articulo    @relation(fields: [articulo_id], references: [id], onDelete: Restrict)
+  
+  @@index([orden_id])
+  @@index([articulo_id])
+}
+
+// ============================================
+// MODELOS DE VENTAS
+// ============================================
+
+model Cliente {
+  id             Int      @id @default(autoincrement())
+  nombre         String
+  telefono       String?
+  email          String?
+  direccion      String?
+  ciudad         String?
+  tipo_cliente   String   @default("particular")  // particular | empresa | gobierno
+  activo         Boolean  @default(true)
+  creado_en      DateTime @default(now())
+  actualizado_en DateTime @updatedAt
+  
+  ventas Venta[]
+  
+  @@index([nombre])
+  @@index([email])
+  @@index([activo])
+}
+
+model Venta {
+  id          Int      @id @default(autoincrement())
+  nro_orden   String   @unique
+  cliente_id  Int
+  tipo_venta  String   // compra | leasing | adjudicacion
+  subtotal    Decimal  @default(0)
+  iva         Decimal  @default(0)
+  total       Decimal
+  utilidad    Decimal  @default(0)
+  estado      String   @default("completada")  // completada | pendiente | cancelada | devuelta
+  metodo_pago String   // efectivo | tarjeta | transferencia | cheque | credito
+  vendedor_id Int
+  fecha       DateTime @default(now())
+  notas       String?
+  
+  cliente  Cliente      @relation(fields: [cliente_id], references: [id], onDelete: Restrict)
+  vendedor Usuario      @relation(fields: [vendedor_id], references: [id], onDelete: Restrict)
+  detalles DetalleVenta[]
+  
+  @@index([nro_orden])
+  @@index([cliente_id])
+  @@index([tipo_venta])
+  @@index([estado])
+  @@index([fecha])
+  @@index([vendedor_id])
+}
+
+model DetalleVenta {
+  id              Int     @id @default(autoincrement())
+  venta_id        Int
+  articulo_id     Int
+  cantidad        Int
+  precio_unitario Decimal
+  descuento       Decimal @default(0)
+  subtotal        Decimal
+  utilidad        Decimal
+  
+  venta    Venta    @relation(fields: [venta_id], references: [id], onDelete: Cascade)
+  articulo Articulo @relation(fields: [articulo_id], references: [id], onDelete: Restrict)
+  
+  @@index([venta_id])
+  @@index([articulo_id])
+}
+
+// ============================================
+// MODELOS DE TRANSFERENCIAS
+// ============================================
+
+model Transferencia {
+  id                Int       @id @default(autoincrement())
+  nro_transferencia String    @unique
+  articulo_id       Int
+  cantidad          Int
+  ubicacion_origen  String
+  ubicacion_destino String
+  estado            String    @default("pendiente")  // pendiente | enviada | recibida | cancelada
+  notas             String?
+  enviado_por       Int
+  recibido_por      Int?
+  fecha_envio       DateTime  @default(now())
+  fecha_recepcion   DateTime?
+  
+  articulo    Articulo @relation(fields: [articulo_id], references: [id], onDelete: Restrict)
+  enviadoPor  Usuario  @relation("TransferenciasEnviadas", fields: [enviado_por], references: [id], onDelete: Restrict)
+  recibidoPor Usuario? @relation("TransferenciasRecibidas", fields: [recibido_por], references: [id], onDelete: SetNull)
+  
+  @@index([nro_transferencia])
+  @@index([articulo_id])
+  @@index([estado])
+  @@index([fecha_envio])
+}
+
+// ============================================
+// MODELOS DE AUDITORÍA Y AJUSTES
+// ============================================
+
+model AjusteInventario {
+  id             Int      @id @default(autoincrement())
+  articulo_id    Int
+  stock_anterior Int
+  stock_nuevo    Int
+  diferencia     Int
+  motivo         String   // merma | sobrante | dano | ajuste_administrativo | inventario_fisico | perdida | robo | caducidad
+  notas          String?
+  usuario_id     Int
+  fecha          DateTime @default(now())
+  
+  articulo Articulo @relation(fields: [articulo_id], references: [id], onDelete: Restrict)
+  usuario  Usuario  @relation(fields: [usuario_id], references: [id], onDelete: Restrict)
+  
+  @@index([articulo_id])
+  @@index([usuario_id])
+  @@index([fecha])
+}
+
+// ============================================
+// MODELOS DE INFORMES Y REPORTES
+// ============================================
+
+model Reporte {
+  id               Int      @id @default(autoincrement())
+  titulo           String
+  tipo             String   // inventario_general | inventario_por_categoria | inventario_por_proveedor | stock_bajo | ventas | compras | utilidad | kpi
+  fecha_generacion DateTime @default(now())
+  generado_por     Int
+  formato          String   @default("pdf")  // pdf | excel | csv | json
+  ruta_archivo     String?
+  parametros       String?
+  
+  generador Usuario @relation("ReporteGenerador", fields: [generado_por], references: [id], onDelete: Restrict)
+  
+  @@index([tipo])
+  @@index([fecha_generacion])
+  @@index([generado_por])
+}
+
+// ============================================
+// MODELOS DE CONFIGURACIÓN DEL SISTEMA
+// ============================================
+
+model Configuracion {
+  id             Int      @id @default(autoincrement())
+  clave          String   @unique
+  valor          String
+  descripcion    String?
+  categoria      String?
+  actualizado_en DateTime @updatedAt
+  
+  @@index([clave])
+  @@index([categoria])
+}
